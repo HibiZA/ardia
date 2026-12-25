@@ -3,6 +3,7 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::Arc;
 
+use ui::window::icon_reads::redraw_readers;
 use gpui::{
     AnyWindowHandle, App, AppContext as _, Bounds, Context, ExternalWindowHandle, IntoElement,
     ParentElement, Render, SharedString, Styled, TitlebarOptions, Window, WindowBounds,
@@ -263,6 +264,9 @@ impl Shell {
             return true;
         }
         let report = self.coordinator.pump();
+        if !redraw_readers(&report.icons, cx) {
+            self.coordinator.refresh_favicon_windows();
+        }
         let opened = self.apply_effects(cx);
         self.check_windows_ran_out(cx);
         let hidden =

@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 use std::task::{Context, Poll};
 
 use state::{Topics, Update, WindowId};
+use ui::window::icon_reads::IconKey;
 
 use super::{AppCoordinator, Job, LocalTask, ShellEffect};
 use crate::links::Batch;
@@ -17,6 +18,7 @@ const MAX_PUMP_ROUNDS: usize = 16;
 pub struct PumpReport {
     pub events: usize,
     pub jobs: usize,
+    pub icons: Vec<IconKey>,
     pub rounds: usize,
     pub refresh: Vec<WindowId>,
     pub repaint: Vec<WindowId>,
@@ -425,6 +427,7 @@ impl AppCoordinator {
         if self.has_pending_work() {
             self.wake();
         }
+        report.icons = std::mem::take(&mut *self.changed_icons.lock());
         let touched = std::mem::take(&mut *self.touched.lock());
         if self.is_started() && !showing_windows && (report.rounds > 0 || !touched.is_empty()) {
             self.offer_pages_to_other_devices();
