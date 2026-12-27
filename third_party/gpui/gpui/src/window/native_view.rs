@@ -235,7 +235,6 @@ pub(crate) struct NativeViewState {
     window: AnyWindowHandle,
     focus_handle: FocusHandle,
     background: Cell<Hsla>,
-    painted_background: Cell<Option<Hsla>>,
     scales_by_layer: Cell<bool>,
     round_visible_clip: Cell<bool>,
     resting_offset: Cell<Point<ScaledPixels>>,
@@ -324,7 +323,6 @@ impl NativeView {
             window: window.handle,
             focus_handle: cx.focus_handle(),
             background: Cell::new(Hsla::transparent_black()),
-            painted_background: Cell::new(None),
             scales_by_layer: Cell::new(false),
             round_visible_clip: Cell::new(false),
             resting_offset: Cell::new(Point::default()),
@@ -369,12 +367,19 @@ impl NativeView {
             let Some(state) = state.upgrade() else {
                 return;
             };
-            if state.painted_background.get() == Some(state.background.get()) {
-                return;
-            }
+            let background = state.background.get();
             state
                 .window
-                .update(cx, |_, window, _| window.refresh())
+                .update(cx, |_, window, _| {
+                    let is_shown = window
+                        .rendered_frame
+                        .scene
+                        .attached_native_views()
+                        .any(|shown| shown.id == state.id && shown.background == background);
+                    if !is_shown {
+                        window.refresh();
+                    }
+                })
                 .ok();
         });
     }
@@ -608,15 +613,13 @@ impl Element for NativeViewElement {
             self.0.0.hole_radii.get()
         };
         let hole_corner_radii = radii.map(|radius| ScaledPixels((radius.0 * hole_scale).max(0.)));
-        let background = self.0.0.background.get();
-        self.0.0.painted_background.set(Some(background));
         window.next_frame.scene.insert_primitive(PaintNativeView {
             order: 0,
             id,
             hitbox_id: hitbox.id,
             bounds,
             content_mask,
-            background,
+            background: self.0.0.background.get(),
             scales_by_layer: self.0.0.scales_by_layer.get(),
             layout_size,
             scale,
@@ -1951,6 +1954,66 @@ mod tests {
                     green
                 );
                 assert_eq!(view.renders, before + 1, "one frame shows the new color");
+            })
+            .unwrap();
+    }
+
+    struct Shown {
+        native_view: NativeView,
+    }
+
+    impl Render for Shown {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.native_view.clone())
+        }
+    }
+
+    struct TintedTwice {
+        kept: Entity<Shown>,
+        color: Hsla,
+    }
+
+    impl Render for TintedTwice {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let native_view = self.kept.read(cx).native_view.clone();
+            native_view.set_background(self.color, cx);
+            let kept = crate::AnyView::from(self.kept.clone())
+                .cached(crate::StyleRefinement::default().size(px(100.)));
+            div()
+                .size_full()
+                .child(kept)
+                .child(div().size(px(100.)).child(native_view))
+        }
+    }
+
+    #[gpui::test]
+    fn a_reused_first_occurrence_still_gets_the_new_background(cx: &mut TestAppContext) {
+        let window = cx.add_window(|window, cx| {
+            let native_view = new_native_view(window, cx);
+            TintedTwice {
+                kept: cx.new(|_| Shown { native_view }),
+                color: rgb(0xff0000).into(),
+            }
+        });
+        cx.run_until_parked();
+        let green = Hsla::from(rgb(0x00ff00));
+        window
+            .update(cx, |view, _, cx| {
+                view.color = green;
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |_, window, _| {
+                let shown = window
+                    .rendered_frame
+                    .scene
+                    .native_views
+                    .iter()
+                    .map(|native_view| (native_view.bounds.origin.y, native_view.background))
+                    .collect::<Vec<_>>();
+                assert_eq!(shown, [(ScaledPixels::from(0.), green)]);
             })
             .unwrap();
     }
