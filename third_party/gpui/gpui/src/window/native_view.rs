@@ -371,12 +371,11 @@ impl NativeView {
             state
                 .window
                 .update(cx, |_, window, _| {
-                    let is_shown = window
+                    let is_current = window
                         .rendered_frame
                         .scene
-                        .attached_native_views()
-                        .any(|shown| shown.id == state.id && shown.background == background);
-                    if !is_shown {
+                        .paints_native_view_only_in(state.id, background);
+                    if !is_current {
                         window.refresh();
                     }
                 })
@@ -1968,9 +1967,17 @@ mod tests {
         }
     }
 
+    #[derive(Clone, Copy, Debug)]
+    enum FreshCopy {
+        PaintedFirst,
+        PaintedLast,
+        Gone,
+    }
+
     struct TintedTwice {
         kept: Entity<Shown>,
         color: Hsla,
+        fresh: FreshCopy,
     }
 
     impl Render for TintedTwice {
@@ -1979,43 +1986,63 @@ mod tests {
             native_view.set_background(self.color, cx);
             let kept = crate::AnyView::from(self.kept.clone())
                 .cached(crate::StyleRefinement::default().size(px(100.)));
-            div()
-                .size_full()
-                .child(kept)
-                .child(div().size(px(100.)).child(native_view))
+            let kept = div().absolute().top_0().size(px(100.)).child(kept);
+            let fresh = div()
+                .absolute()
+                .top(px(100.))
+                .size(px(100.))
+                .child(native_view);
+            let copies = match self.fresh {
+                FreshCopy::PaintedFirst => vec![fresh, kept],
+                FreshCopy::PaintedLast => vec![kept, fresh],
+                FreshCopy::Gone => vec![kept],
+            };
+            div().size_full().children(copies)
         }
     }
 
     #[gpui::test]
-    fn a_reused_first_occurrence_still_gets_the_new_background(cx: &mut TestAppContext) {
-        let window = cx.add_window(|window, cx| {
-            let native_view = new_native_view(window, cx);
-            TintedTwice {
-                kept: cx.new(|_| Shown { native_view }),
-                color: rgb(0xff0000).into(),
-            }
-        });
-        cx.run_until_parked();
+    fn a_reused_occurrence_gets_the_new_background_wherever_it_is_painted(cx: &mut TestAppContext) {
         let green = Hsla::from(rgb(0x00ff00));
-        window
-            .update(cx, |view, _, cx| {
-                view.color = green;
-                cx.notify();
-            })
-            .unwrap();
-        cx.run_until_parked();
-        window
-            .update(cx, |_, window, _| {
-                let shown = window
-                    .rendered_frame
-                    .scene
-                    .native_views
-                    .iter()
-                    .map(|native_view| (native_view.bounds.origin.y, native_view.background))
-                    .collect::<Vec<_>>();
-                assert_eq!(shown, [(ScaledPixels::from(0.), green)]);
-            })
-            .unwrap();
+        for (fresh, top) in [
+            (FreshCopy::PaintedFirst, 100.),
+            (FreshCopy::PaintedLast, 0.),
+        ] {
+            let window = cx.add_window(|window, cx| {
+                let native_view = new_native_view(window, cx);
+                TintedTwice {
+                    kept: cx.new(|_| Shown { native_view }),
+                    color: rgb(0xff0000).into(),
+                    fresh,
+                }
+            });
+            cx.run_until_parked();
+            for (fresh, top) in [(fresh, top), (FreshCopy::Gone, 0.)] {
+                window
+                    .update(cx, |view, _, cx| {
+                        view.color = green;
+                        view.fresh = fresh;
+                        cx.notify();
+                    })
+                    .unwrap();
+                cx.run_until_parked();
+                window
+                    .update(cx, |_, window, _| {
+                        let top = ScaledPixels::from(top * window.scale_factor());
+                        let shown = window
+                            .rendered_frame
+                            .scene
+                            .native_views
+                            .iter()
+                            .map(|native_view| {
+                                (native_view.bounds.origin.y, native_view.background)
+                            })
+                            .collect::<Vec<_>>();
+                        assert_eq!(shown, [(top, green)], "{fresh:?}");
+                    })
+                    .unwrap();
+            }
+        }
     }
 
     #[gpui::test]
