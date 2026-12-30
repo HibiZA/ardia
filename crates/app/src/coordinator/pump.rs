@@ -524,27 +524,43 @@ mod tests {
     }
 
     #[test]
-    fn a_page_touch_never_lowers_a_repaint_its_window_already_owes() {
+    fn each_window_keeps_its_strongest_redraw_until_the_next_pump() {
+        use super::Touch::{Page, Repaint, Store};
+
         let _scope = crate::control_scope::ControlScope::isolated();
         let world = World::new(1);
         let window = world.app.store().snapshot().window_order[0].clone();
         world.app.pump();
-        world.app.touch_page(window.clone());
-        let report = world.app.pump();
-        assert_eq!(report.refresh, vec![window.clone()]);
-        assert_eq!(report.page, vec![window.clone()]);
-        assert!(report.repaint.is_empty());
-        for page_first in [false, true] {
-            if page_first {
-                world.app.touch_page(window.clone());
-                world.app.touch(window.clone());
-            } else {
-                world.app.touch(window.clone());
-                world.app.touch_page(window.clone());
+        let mut revision = 0;
+        let requests = [None, Some(Store), Some(Page), Some(Repaint)];
+        for first in requests {
+            for second in requests {
+                for request in [first, second].into_iter().flatten() {
+                    match request {
+                        Store => {
+                            revision += 1;
+                            world.app.dispatch_quietly(Action::RenameTab {
+                                tab: world.front.clone(),
+                                title: Some(format!("Title {revision}")),
+                            });
+                        }
+                        Page => world.app.touch_page(window.clone()),
+                        Repaint => world.app.touch(window.clone()),
+                    }
+                }
+                let report = world.app.pump();
+                let pair = [first, second];
+                let repaint = pair.contains(&Some(Repaint));
+                let page = !repaint && pair.contains(&Some(Page));
+                assert_eq!(
+                    report.refresh.contains(&window),
+                    pair != [None, None],
+                    "{pair:?}"
+                );
+                assert_eq!(report.page.contains(&window), page, "{pair:?}");
+                assert_eq!(report.repaint.contains(&window), repaint, "{pair:?}");
+                assert!(world.app.pump().refresh.is_empty(), "{pair:?}");
             }
-            let report = world.app.pump();
-            assert_eq!(report.repaint, vec![window.clone()]);
-            assert!(report.page.is_empty());
         }
     }
 

@@ -672,6 +672,7 @@ mod tests {
             app.settle_reader(&tab, STORY, report, available, 0);
             assert_eq!(wakes.load(Ordering::Relaxed), usize::from(changed));
             let report = app.pump();
+            assert_eq!(report.refresh.contains(&window), changed);
             assert_eq!(report.page.contains(&window), changed);
             assert!(
                 report.repaint.is_empty(),

@@ -105,6 +105,37 @@ fn a_changed_page_redraws_the_card_and_address_field_and_keeps_every_row(cx: &mu
 }
 
 #[gpui::test]
+fn a_changed_page_redraws_the_top_address_field(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let browser = super::support::top_strip(cx);
+    browser.update(cx, |_, window, _| window.activate_a11y_for_tests());
+    let tab = browser.new_tab(cx, "https://story.example/");
+    browser.settle_strip(cx);
+    let reader_shown = |cx: &mut TestAppContext| {
+        browser
+            .update(cx, |_, window, _| window.a11y_tree_for_tests())
+            .expect("an accessibility tree")
+            .nodes
+            .iter()
+            .any(|(_, node)| {
+                node.label()
+                    .is_some_and(|label| label.starts_with("Hide Reader"))
+            })
+    };
+    assert!(!reader_shown(cx));
+    browser.host.set_reader(
+        tab,
+        crate::pages::reader::ReaderStatus {
+            available: true,
+            active: true,
+        },
+    );
+    browser.update(cx, |view, _, cx| view.redraw_page(cx));
+    cx.run_until_parked();
+    assert!(reader_shown(cx));
+}
+
+#[gpui::test]
 fn a_new_window_draws_its_panes_once(cx: &mut TestAppContext) {
     cx.update(bind_global_keybindings);
     let host = MockUiHost::fresh();
